@@ -86,6 +86,7 @@ function Stop-ProcessTree {
 
 $startedServer = $null
 $startedVite = $null
+$startedTunnel = $null
 
 try {
     $serverPort = if ($env:OMB_PORT) { [int]$env:OMB_PORT } else { 8799 }
@@ -133,6 +134,37 @@ try {
         & $nodeExe 'scripts/prepare-cloudflared.mjs' '--current' | Out-Null
     }
 
+    if ((Test-Path -LiteralPath $cfWin) -and -not (Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue)) {
+        $cfOut = Join-Path $logDir 'cloudflared-quick.out.log'
+        $cfErr = Join-Path $logDir 'cloudflared-quick.err.log'
+        Remove-Item $cfOut, $cfErr -Force -ErrorAction SilentlyContinue
+        Write-LauncherLog "Starting cloudflared Quick Tunnel"
+        $startedTunnel = Start-Process -FilePath $cfWin `
+            -ArgumentList @('tunnel', '--url', "http://127.0.0.1:$uiPort") `
+            -WorkingDirectory $repoRoot `
+            -WindowStyle Hidden `
+            -RedirectStandardOutput $cfOut `
+            -RedirectStandardError $cfErr `
+            -PassThru
+        $deadline = (Get-Date).AddSeconds(15)
+        while ((Get-Date) -lt $deadline) {
+            if ($startedTunnel.HasExited) { break }
+            if (Test-Path -LiteralPath $cfErr) {
+                $m = Select-String -Path $cfErr -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($m) {
+                    $tunnelUrl = $m.Matches[0].Value
+                    Write-LauncherLog "cloudflared ready: $tunnelUrl"
+                    $desktopDir = [Environment]::GetFolderPath('Desktop')
+                    if ($desktopDir) {
+                        Set-Content -LiteralPath (Join-Path $desktopDir 'OpenMausBot-URL.txt') -Value $tunnelUrl -ErrorAction SilentlyContinue
+                    }
+                    break
+                }
+            }
+            Start-Sleep -Milliseconds 300
+        }
+    }
+
     Write-LauncherLog "Launching electron.exe"
     $electronProc = Start-Process -FilePath $electronExe `
         -ArgumentList @('.') `
@@ -151,6 +183,7 @@ try {
     ) | Out-Null
     exit 1
 } finally {
+    Stop-ProcessTree -Process $startedTunnel
     Stop-ProcessTree -Process $startedVite
     Stop-ProcessTree -Process $startedServer
 }
