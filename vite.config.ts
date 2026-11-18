@@ -101,6 +101,7 @@ export default defineConfig({
   preview: {
     host: "127.0.0.1",
     port: Number(process.env.OMB_UI_PORT) || 5199,
+    allowedHosts: [".trycloudflare.com", ".ts.net"],
     proxy: {
       "/api": {
         ws: true,

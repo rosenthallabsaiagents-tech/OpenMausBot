@@ -6,6 +6,7 @@ import * as openai from "./openai.ts";
 import * as grok from "./grok.ts";
 import * as fish from "./fish.ts";
 import * as gemini from "./gemini.ts";
+import { canUseGeminiTts, recordGeminiTtsCall } from "./gemini-budget.ts";
 import * as deepgram from "./deepgram.ts";
 import * as systemVoices from "./system-voices.ts";
 
@@ -194,7 +195,18 @@ export function speak(cfg: AppConfig, text: string, voiceId?: string, run?: syst
     if (!key) throw new NoVoiceConfigured("key", "Add a Gemini API key in Settings to use Gemini voice.");
     const voice = voiceId || cfg.tts?.voice;
     if (!voice) throw new NoVoiceConfigured("voice");
-    return gemini.synthesize(text, voice, key, cfg.tts?.model);
+    const deepgramKey = cfg.tts?.deepgramKey || process.env.DEEPGRAM_API_KEY;
+    if (deepgramKey && !canUseGeminiTts()) {
+      return deepgram.synthesize(text, "aura-2-asteria-en", deepgramKey, signal);
+    }
+    recordGeminiTtsCall();
+    return gemini.synthesize(text, voice, key, cfg.tts?.model).catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (deepgramKey && /quota exceeded|429/i.test(msg)) {
+        return deepgram.synthesize(text, "aura-2-asteria-en", deepgramKey, signal);
+      }
+      throw err;
+    });
   }
   if (provider === "openai") return openai.synthesize(text, voiceId || cfg.tts?.voice || "", cfg.openai?.key || "", signal);
   if (provider === "xai") {
